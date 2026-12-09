@@ -83,7 +83,6 @@ CARRIER_ID="$(sanitize_id "$CARRIER_ID")"
 
 prompt "Asterisk phone context (phones.phone_context + ext_context)" PHONE_CONTEXT "${PORTAL_SLUG}-direct"
 PHONE_CONTEXT="$(sanitize_id "$PHONE_CONTEXT")"
-REC_CONTEXT="${PHONE_CONTEXT}-rec"
 
 prompt "Phone extension FROM" PHONE_FROM "8001"
 prompt "Phone extension TO" PHONE_TO "8010"
@@ -124,7 +123,6 @@ echo " Portal URL path : /${PORTAL_SLUG}/"
 echo " Install path    : ${PORTAL_DIR}"
 echo " Carrier         : ${CARRIER_ID}"
 echo " Phone context   : ${PHONE_CONTEXT}"
-echo " Rec context     : ${REC_CONTEXT}"
 echo " Phones          : ${PHONE_FROM} .. ${PHONE_TO}"
 echo " Server IP       : ${SERVER_IP}"
 echo "------------------------------------------------"
@@ -253,7 +251,6 @@ tpl=Path("${REPO_ROOT}/dialplan/portal-context.conf.template").read_text()
 repl={
   "__PORTAL_SLUG__": "${PORTAL_SLUG}",
   "__PHONE_CONTEXT__": "${PHONE_CONTEXT}",
-  "__REC_CONTEXT__": "${REC_CONTEXT}",
   "__OUTBOUND_CARRIER__": "${CARRIER_ID}",
   "__PHONE_FROM__": "${PHONE_FROM}",
   "__PHONE_TO__": "${PHONE_TO}",
@@ -366,7 +363,6 @@ PORTAL_DIR=${PORTAL_DIR}
 PORTAL_TITLE=${PORTAL_TITLE}
 CARRIER_ID=${CARRIER_ID}
 PHONE_CONTEXT=${PHONE_CONTEXT}
-REC_CONTEXT=${REC_CONTEXT}
 PHONE_FROM=${PHONE_FROM}
 PHONE_TO=${PHONE_TO}
 SERVER_IP=${SERVER_IP}
