@@ -15,7 +15,7 @@ Separate **softphone (Eyebeam/X-Lite) CDR + recording portal** for Vicidial/Vici
 |------|--------|
 | Portal URL | `http://server:81/lizaaz/` |
 | Phones | 8001–8010 |
-| Phone / Exten context | `direct-dial-portal` (or `lizaaz-direct` via installer) |
+| Phone / Exten context | `lizaaz` (same as carrier dialplan context) |
 | Outbound SIP carrier | `lizaaz` |
 | Admin | portal `admin` user (not Vicidial) |
 

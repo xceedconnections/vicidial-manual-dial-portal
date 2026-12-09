@@ -1,9 +1,10 @@
 #!/usr/bin/php -q
 <?php
 /**
- * Direct dial CDR logger + browser-playable MP3 into monitorDONE/MP3.
- * Recording WAV is staged under monitor/direct (avoids Vicidial compress race),
- * then converted to MP3 and WAV archived under monitorDONE/ORIG.
+ * Direct dial CDR logger + recording finalize.
+ * MixMonitor writes one bridged WAV on answer (U(lizaaz-rec)).
+ * On hangup we wait briefly for the file, then sox+lame to MP3.
+ * No delayed Vicidial cron — recording is ready within seconds of hangup.
  */
 $CDR_FILE = '/var/spool/asterisk/monitor/direct/cdrs.json';
 $LOG_FILE = '/tmp/direct_cdr_logger.log';
@@ -85,79 +86,125 @@ function digits($s) {
     return preg_replace('/\D/', '', (string)$s);
 }
 
-/** Convert WAV -> browser-friendly 16kHz MP3 in monitorDONE/MP3 */
-function finalize_recording($wavPath) {
-    global $MP3_DIR, $ORIG_DIR, $LAME, $SOX;
-
-    // Wait for MixMonitor flush; also follow if Vicidial already moved the WAV
-    $tries = 0;
-    while ($tries < 12 && ($wavPath === '' || !is_file($wavPath) || filesize($wavPath) < 100)) {
-        usleep(250000);
-        $tries++;
-        if (($wavPath === '' || !is_file($wavPath)) && $wavPath !== '') {
-            $base = basename($wavPath);
-            $alt = array(
-                '/var/spool/asterisk/monitorDONE/' . $base,
-                '/var/spool/asterisk/monitorDONE/ORIG/' . date('Y-m-d') . '/' . $base,
-                '/var/spool/asterisk/monitor/direct/' . $base,
-            );
-            foreach ($alt as $a) {
-                if (is_file($a) && filesize($a) >= 100) {
-                    $wavPath = $a;
-                    dlog('finalize found alt wav=' . $wavPath);
-                    break 2;
-                }
-            }
+/** Resolve MixMonitor WAV (and optional Monitor -in/-out leftovers). */
+function find_wav($recPath) {
+    $candidates = array();
+    $recPath = trim((string)$recPath);
+    if ($recPath !== '') {
+        $candidates[] = $recPath;
+        if (!preg_match('/\.wav$/i', $recPath)) {
+            $candidates[] = $recPath . '.wav';
+            $candidates[] = $recPath . '-all.wav';
+        }
+        $base = preg_replace('/\.wav$/i', '', $recPath);
+        $candidates[] = $base . '-in.wav';
+        $candidates[] = $base . '-out.wav';
+    }
+    foreach ($candidates as $c) {
+        if ($c && is_file($c) && filesize($c) >= 1000) {
+            return $c;
         }
     }
+    return '';
+}
 
-    if ($wavPath === '' || !is_file($wavPath) || filesize($wavPath) < 100) {
-        dlog('finalize missing/small wav=' . $wavPath);
+function finalize_recording($recfile) {
+    global $MP3_DIR, $ORIG_DIR, $LAME, $SOX;
+
+    $wav = '';
+    $in = '';
+    $out = '';
+    $base = preg_replace('/\.wav$/i', '', (string)$recfile);
+
+    // MixMonitor may still be flushing for a moment after StopMixMonitor
+    for ($tries = 0; $tries < 20; $tries++) {
+        $wav = find_wav($recfile);
+        $inCand = $base . '-in.wav';
+        $outCand = $base . '-out.wav';
+        if (is_file($inCand) && filesize($inCand) >= 1000) $in = $inCand;
+        if (is_file($outCand) && filesize($outCand) >= 1000) $out = $outCand;
+        if ($wav !== '' || ($in && $out)) break;
+        usleep(250000);
+    }
+
+    dlog("finalize rec=$recfile wav=$wav in=$in out=$out");
+
+    if ($wav === '' && !($in && $out)) {
+        dlog('finalize missing/small wav');
         return array('path' => '', 'status' => 'missing');
     }
 
     if (!is_dir($MP3_DIR)) @mkdir($MP3_DIR, 0777, true);
-
-    $base = basename($wavPath);
-    $mp3Name = preg_replace('/\.wav$/i', '.mp3', $base);
-    $mp3Path = rtrim($MP3_DIR, '/') . '/' . $mp3Name;
-    $tmpWav = '/tmp/' . $mp3Name . '.16k.wav';
-
-    // Resample to 16kHz mono so browsers can play the MP3
-    $rcSox = 1;
-    if (is_file($SOX)) {
-        $cmd = escapeshellcmd($SOX) . ' ' . escapeshellarg($wavPath)
-            . ' -r 16000 -c 1 ' . escapeshellarg($tmpWav) . ' 2>&1';
-        $out = array();
-        exec($cmd, $out, $rcSox);
-        dlog('sox rc=' . $rcSox . ' ' . implode(' ', $out));
-    }
-
-    $srcForLame = ($rcSox === 0 && is_file($tmpWav)) ? $tmpWav : $wavPath;
-    $rcLame = 1;
-    if (is_file($LAME)) {
-        $cmd = escapeshellcmd($LAME) . ' -b 64 -m m --silent '
-            . escapeshellarg($srcForLame) . ' ' . escapeshellarg($mp3Path) . ' 2>&1';
-        $out = array();
-        exec($cmd, $out, $rcLame);
-        dlog('lame rc=' . $rcLame . ' mp3=' . $mp3Path . ' size=' . (is_file($mp3Path) ? filesize($mp3Path) : 0));
-    }
-    @unlink($tmpWav);
-
     $day = date('Y-m-d');
     $origDay = rtrim($ORIG_DIR, '/') . '/' . $day;
     if (!is_dir($origDay)) @mkdir($origDay, 0777, true);
-    $origPath = $origDay . '/' . $base;
-    if (@copy($wavPath, $origPath)) {
-        @unlink($wavPath);
-        dlog('archived ' . $origPath);
+
+    $mixPath = '';
+    if ($wav === '' && $in && $out && is_file($SOX)) {
+        $mixPath = '/tmp/' . basename($base) . '-all.wav';
+        $cmd = escapeshellcmd($SOX) . ' -m '
+            . escapeshellarg($in) . ' ' . escapeshellarg($out) . ' '
+            . escapeshellarg($mixPath) . ' 2>&1';
+        $o = array();
+        $rc = 1;
+        exec($cmd, $o, $rc);
+        dlog('sox -m rc=' . $rc . ' ' . implode(' ', $o));
+        if ($rc === 0 && is_file($mixPath) && filesize($mixPath) > 1000) {
+            $wav = $mixPath;
+        }
+    }
+
+    if ($wav === '' || !is_file($wav)) {
+        return array('path' => '', 'status' => 'failed');
+    }
+
+    $mp3Name = preg_replace('/\.wav$/i', '.mp3', basename($base) . (preg_match('/-all$/i', basename($base)) ? '.wav' : '-all.wav'));
+    // Prefer stable name: basename of wav with .mp3, ensure -all in name
+    $bn = basename($wav);
+    $bn = preg_replace('/\.wav$/i', '', $bn);
+    if (!preg_match('/-all$/i', $bn)) $bn .= '-all';
+    $mp3Name = $bn . '.mp3';
+    $mp3Path = rtrim($MP3_DIR, '/') . '/' . $mp3Name;
+    $tmp8k = '/tmp/' . $mp3Name . '.8k.wav';
+
+    $rcSox = 1;
+    if (is_file($SOX)) {
+        // Resample only — do not remix/normalize (avoids double/echo artifacts)
+        $cmd = escapeshellcmd($SOX) . ' ' . escapeshellarg($wav)
+            . ' -r 8000 -c 1 ' . escapeshellarg($tmp8k) . ' 2>&1';
+        $o = array();
+        exec($cmd, $o, $rcSox);
+        dlog('sox rate rc=' . $rcSox . ' ' . implode(' ', $o));
+    }
+    $srcLame = ($rcSox === 0 && is_file($tmp8k)) ? $tmp8k : $wav;
+
+    $rcLame = 1;
+    if (is_file($LAME)) {
+        $cmd = escapeshellcmd($LAME) . ' -b 32 -m m --silent '
+            . escapeshellarg($srcLame) . ' ' . escapeshellarg($mp3Path) . ' 2>&1';
+        $o = array();
+        exec($cmd, $o, $rcLame);
+        dlog('lame rc=' . $rcLame . ' mp3=' . $mp3Path . ' size=' . (is_file($mp3Path) ? filesize($mp3Path) : 0));
+    }
+    @unlink($tmp8k);
+
+    foreach (array($wav, $in, $out) as $f) {
+        if ($f && is_file($f) && strpos($f, '/tmp/') !== 0) {
+            @copy($f, $origDay . '/' . basename($f));
+            @unlink($f);
+            dlog('archived ' . $origDay . '/' . basename($f));
+        }
+    }
+    if ($mixPath && is_file($mixPath)) {
+        @copy($mixPath, $origDay . '/' . basename($mixPath));
+        @unlink($mixPath);
     }
 
     if (is_file($mp3Path) && filesize($mp3Path) > 500) {
         @chmod($mp3Path, 0666);
         return array('path' => $mp3Path, 'status' => 'ok');
     }
-    return array('path' => (is_file($origPath) ? $origPath : ''), 'status' => 'failed');
+    return array('path' => '', 'status' => 'failed');
 }
 
 $env = agi_read_env();
@@ -191,6 +238,7 @@ if ($agent === '' && preg_match('#SIP/([0-9]+)-#i', $channel, $m)) $agent = $m[1
 if ($destination === '') $destination = get_var('DESTINATION');
 if ($destination === '' && !empty($env['extension'])) $destination = $env['extension'];
 if ($recfile === '') $recfile = get_var('RECFILE');
+if ($recfile === '') $recfile = get_var('RECMONITOR');
 
 $agent = digits($agent);
 $destination = digits($destination);
@@ -223,7 +271,6 @@ if ($event === 'start') {
     if ($answeredtime <= 0 && strtoupper($dialstatus) === 'ANSWER') {
         $answeredtime = $dialedtime;
     }
-    // Connected duration only
     $talk = max(0, $answeredtime);
 
     $fin = finalize_recording($recfile);
@@ -231,7 +278,6 @@ if ($event === 'start') {
     if ($fin['status'] === 'missing') $recStatus = 'missing';
     if ($fin['status'] === 'failed') $recStatus = 'failed';
     if ($talk <= 0 && strtoupper($dialstatus) !== 'ANSWER' && strtoupper($dialstatus) !== 'ANSWERED') {
-        // no talk — no useful recording expected
         if ($fin['status'] !== 'ok') $recStatus = 'none';
     }
 

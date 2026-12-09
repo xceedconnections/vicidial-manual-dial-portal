@@ -297,7 +297,7 @@ AE
     VALUES
     ('${CARRIER_ID}','${CARRIER_NAME}','','--NONE--',${ESC_ACC},'SIP','','','${SERVER_IP}','Y','Manual dial portal trunk','---ALL---');"
 else
-  # ensure dialplan_entry does not contain portal MixMonitor hooks
+  # ensure dialplan_entry does not contain old MixMonitor / U() hooks
   ok "Clearing portal hooks from carrier dialplan_entry (keep Vicidial default)"
   mysql_e "UPDATE vicidial_server_carriers SET dialplan_entry='' WHERE carrier_id='${CARRIER_ID}';"
 fi

@@ -39,7 +39,7 @@ define('RECORDING_ALLOWED_DIRS', [
 define('OUTBOUND_CARRIER', 'lizaaz');
 
 /** Asterisk context for softphone outbound (phones.phone_context / ext_context) */
-define('PHONE_CONTEXT', 'direct-dial-portal');
+define('PHONE_CONTEXT', 'lizaaz');
 
 /** Softphone agent extensions covered by this portal */
 define('AGENT_EXTENSIONS', ['8001','8002','8003','8004','8005','8006','8007','8008','8009','8010']);
