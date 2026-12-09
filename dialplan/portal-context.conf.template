@@ -4,12 +4,9 @@
 ; Context: __PHONE_CONTEXT__
 ; Carrier SIP peer for Dial(): __OUTBOUND_CARRIER__
 ; Phones: __PHONE_FROM__-__PHONE_TO__
+;
+; MixMonitor on agent channel with "b" = audio only while bridged (after answer).
 ; =============================================================================
-
-[__REC_CONTEXT__]
-exten => s,1,NoOp(Portal rec on answer file=${ARG1})
- same => n,MixMonitor(${ARG1},ab)
- same => n,Return()
 
 [__PHONE_CONTEXT__]
 exten => _X.,1,NoOp(Direct Softphone Outbound __PORTAL_SLUG__)
@@ -25,7 +22,8 @@ exten => _X.,1,NoOp(Direct Softphone Outbound __PORTAL_SLUG__)
  same => n,Set(CDR(dst)=${DESTINATION})
  same => n,Set(CDR(userfield)=PORTALREC:${RECMP3})
  same => n,AGI(direct_cdr_logger.agi,start,${EXTENSION},${DESTINATION},${RECFILE})
- same => n,Dial(SIP/${DESTINATION}@__OUTBOUND_CARRIER__,60,U(__REC_CONTEXT__^${RECFILE}))
+ same => n,MixMonitor(${RECFILE},b)
+ same => n,Dial(SIP/${DESTINATION}@__OUTBOUND_CARRIER__,60)
  same => n,StopMixMonitor()
  same => n,AGI(direct_cdr_logger.agi,end,${EXTENSION},${DESTINATION},${RECFILE},${DIALSTATUS},${DIALEDTIME},${ANSWEREDTIME})
  same => n,Hangup()
