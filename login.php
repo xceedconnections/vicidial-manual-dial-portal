@@ -51,9 +51,9 @@ $clientIp = $_SERVER['REMOTE_ADDR'] ?? '';
       </form>
 
       <div class="login-note">
-        <strong>Softphone users:</strong> before dialing, validate your IP with your phone username/password
-        (same as Vicidial) via <a href="validate_ip.php">Validate IP</a>
-        or <a href="../access.php">access.php</a>.
+        <strong>Softphone users:</strong> before dialing, open
+        <a href="validate_ip.php">Validate IP</a> and click <strong>Validate</strong>
+        (uses Vicidial user <code>access</code>).
         Your IP now: <code><?= htmlspecialchars($clientIp) ?></code>
       </div>
     </div>

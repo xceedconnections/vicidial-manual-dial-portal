@@ -50,7 +50,7 @@ The script asks for:
 
 ```text
 http://YOUR-SERVER:81/<portal>/login.php          Admin CDR portal
-http://YOUR-SERVER:81/<portal>/validate_ip.php    Validate softphone IP (same as /access.php)
+http://YOUR-SERVER:81/<portal>/validate_ip.php    One-click IP validate (Vicidial user access/access)
 ```
 
 Re-register Eyebeam/X-Lite phones so they pick up the new SIP context.

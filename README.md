@@ -44,7 +44,7 @@ The installer asks for:
 - Marks **Recording deleted** when Vicidial cron removes files  
 - Admin delete: selected / filtered / all  
 - CDR pagination  
-- **Validate IP** tab (Vicidial phone password → same as `access.php`)
+- **Validate IP** — one-click button (Vicidial user `access` / `access`, same as `/access.php`)
 
 ## Architecture (keep Vicidial safe)
 
