@@ -24,6 +24,9 @@ function render_header($title, $active = '')
         'cdr' => ['cdr.php', 'CDR Log'],
         'reports' => ['reports.php', 'Reports'],
     ];
+    if (is_admin()) {
+        $links['settings'] = ['settings.php', 'Settings'];
+    }
     foreach ($links as $key => $info) {
         $cls = $active === $key ? ' class="active"' : '';
         echo '<a href="' . h($info[0]) . '"' . $cls . '>' . h($info[1]) . '</a>';

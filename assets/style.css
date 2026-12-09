@@ -235,19 +235,21 @@ tr:hover td { background: rgba(255,255,255,.02); }
   background: rgba(47,158,139,.18);
   color: #7be0c0;
 }
-.login-note {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+.settings-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
   font-size: 12px;
   color: var(--muted);
-  line-height: 1.45;
 }
-.login-note code {
+.settings-form input {
   background: var(--panel2);
-  padding: 1px 6px;
-  border-radius: 4px;
+  border: 1px solid var(--line);
   color: var(--text);
+  border-radius: 8px;
+  padding: 9px 10px;
+  font: inherit;
 }
 .error {
   background: rgba(196,69,58,.15);

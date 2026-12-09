@@ -56,3 +56,46 @@ function logout_user()
     }
     session_destroy();
 }
+
+/**
+ * Change password for the logged-in admin.
+ * Returns [ok=>bool, error=>string]
+ */
+function change_portal_password($currentPassword, $newPassword, $confirmPassword)
+{
+    $u = current_user();
+    if (!$u || ($u['role'] ?? '') !== 'admin') {
+        return ['ok' => false, 'error' => 'Admin only.'];
+    }
+    $username = $u['username'] ?? '';
+    if ($username === '') {
+        return ['ok' => false, 'error' => 'Not logged in.'];
+    }
+    if ($newPassword === '' || strlen($newPassword) < 6) {
+        return ['ok' => false, 'error' => 'New password must be at least 6 characters.'];
+    }
+    if ($newPassword !== $confirmPassword) {
+        return ['ok' => false, 'error' => 'New password and confirmation do not match.'];
+    }
+
+    $rows = json_read(USERS_FILE);
+    $found = false;
+    foreach ($rows as $i => $row) {
+        if (($row['username'] ?? '') !== $username) {
+            continue;
+        }
+        if (!password_verify($currentPassword, $row['password'] ?? '')) {
+            return ['ok' => false, 'error' => 'Current password is incorrect.'];
+        }
+        $rows[$i]['password'] = password_hash($newPassword, PASSWORD_DEFAULT);
+        $found = true;
+        break;
+    }
+    if (!$found) {
+        return ['ok' => false, 'error' => 'User not found.'];
+    }
+    if (!json_write(USERS_FILE, $rows)) {
+        return ['ok' => false, 'error' => 'Could not save password.'];
+    }
+    return ['ok' => true, 'error' => ''];
+}

@@ -17,8 +17,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     $error = 'Invalid username or password.';
 }
-
-$clientIp = $_SERVER['REMOTE_ADDR'] ?? '';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -49,13 +47,6 @@ $clientIp = $_SERVER['REMOTE_ADDR'] ?? '';
         </label>
         <button class="btn" type="submit">Sign in</button>
       </form>
-
-      <div class="login-note">
-        <strong>Softphone users:</strong> before dialing, open
-        <a href="validate_ip.php">Validate IP</a> and click <strong>Validate</strong>
-        (uses Vicidial user <code>access</code>).
-        Your IP now: <code><?= htmlspecialchars($clientIp) ?></code>
-      </div>
     </div>
   </div>
 </body>
