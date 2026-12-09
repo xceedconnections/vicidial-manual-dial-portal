@@ -1,0 +1,14 @@
+data/users.json
+data/settings.json
+data/cdrs.json
+data/*.log
+*.bak
+*.tmp
+_*.py
+__pycache__/
+.DS_Store
+Thumbs.db
+.env
+config.local.php
+install/install.conf
+install/last-install.env

@@ -1,0 +1,34 @@
+; =============================================================================
+; Direct Dial Portal — SEPARATE from Vicidial (do NOT put in carrier dialplan)
+; Portal: __PORTAL_SLUG__
+; Context: __PHONE_CONTEXT__
+; Carrier SIP peer for Dial(): __OUTBOUND_CARRIER__
+; Phones: __PHONE_FROM__-__PHONE_TO__
+; =============================================================================
+
+[__REC_CONTEXT__]
+exten => s,1,NoOp(Portal rec on answer file=${ARG1})
+ same => n,MixMonitor(${ARG1},ab)
+ same => n,Return()
+
+[__PHONE_CONTEXT__]
+exten => _X.,1,NoOp(Direct Softphone Outbound __PORTAL_SLUG__)
+ same => n,Set(EXTENSION=${SIPCHANINFO(peername)})
+ same => n,ExecIf($["${EXTENSION}"=""]?Set(EXTENSION=${CUT(CUT(CHANNEL,/,2),-,1)}))
+ same => n,Set(DESTINATION=${EXTEN})
+ same => n,Set(UNIQUE=${UNIQUEID})
+ same => n,Set(RECFILENAME=${STRFTIME(${EPOCH},,%Y%m%d-%H%M%S)}_${EXTENSION}_${DESTINATION}_${UNIQUE}-all)
+ same => n,Set(RECFILE=/var/spool/asterisk/monitor/direct/${RECFILENAME}.wav)
+ same => n,Set(RECMP3=/var/spool/asterisk/monitorDONE/MP3/${RECFILENAME}.mp3)
+ same => n,Set(CDR(accountcode)=${EXTENSION})
+ same => n,Set(CDR(src)=${EXTENSION})
+ same => n,Set(CDR(dst)=${DESTINATION})
+ same => n,Set(CDR(userfield)=PORTALREC:${RECMP3})
+ same => n,AGI(direct_cdr_logger.agi,start,${EXTENSION},${DESTINATION},${RECFILE})
+ same => n,Dial(SIP/${DESTINATION}@__OUTBOUND_CARRIER__,60,U(__REC_CONTEXT__^${RECFILE}))
+ same => n,StopMixMonitor()
+ same => n,AGI(direct_cdr_logger.agi,end,${EXTENSION},${DESTINATION},${RECFILE},${DIALSTATUS},${DIALEDTIME},${ANSWEREDTIME})
+ same => n,Hangup()
+
+exten => h,1,StopMixMonitor()
+ same => n,AGI(direct_cdr_logger.agi,end,${EXTENSION},${DESTINATION},${RECFILE},${DIALSTATUS},${DIALEDTIME},${ANSWEREDTIME})

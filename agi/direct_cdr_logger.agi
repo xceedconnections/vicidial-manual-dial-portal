@@ -1,0 +1,258 @@
+#!/usr/bin/php -q
+<?php
+/**
+ * Direct dial CDR logger + browser-playable MP3 into monitorDONE/MP3.
+ * Recording WAV is staged under monitor/direct (avoids Vicidial compress race),
+ * then converted to MP3 and WAV archived under monitorDONE/ORIG.
+ */
+$CDR_FILE = '/var/spool/asterisk/monitor/direct/cdrs.json';
+$LOG_FILE = '/tmp/direct_cdr_logger.log';
+$MP3_DIR = '/var/spool/asterisk/monitorDONE/MP3';
+$ORIG_DIR = '/var/spool/asterisk/monitorDONE/ORIG';
+$LAME = '/usr/bin/lame';
+$SOX = '/usr/bin/sox';
+
+function dlog($m) {
+    global $LOG_FILE;
+    @file_put_contents($LOG_FILE, date('Y-m-d H:i:s') . ' ' . $m . "\n", FILE_APPEND);
+}
+
+function agi_read_env() {
+    $env = array();
+    while (!feof(STDIN)) {
+        $line = fgets(STDIN);
+        if ($line === false) break;
+        $line = str_replace(array("\r", "\n"), '', $line);
+        if ($line === '') break;
+        if (preg_match('/^agi_([a-z0-9_]+):\s*(.*)$/i', $line, $m)) {
+            $env[$m[1]] = $m[2];
+        }
+    }
+    return $env;
+}
+
+function agi_cmd($cmd) {
+    fwrite(STDOUT, $cmd . "\n");
+    fflush(STDOUT);
+    $resp = fgets(STDIN);
+    return $resp === false ? '' : str_replace(array("\r", "\n"), '', $resp);
+}
+
+function get_var($name) {
+    $resp = agi_cmd('GET VARIABLE ' . $name);
+    if (preg_match('/result=1\((.*)\)\s*$/', $resp, $m)) {
+        return $m[1];
+    }
+    return '';
+}
+
+function load_cdrs($file) {
+    if (!is_file($file)) return array();
+    $raw = @file_get_contents($file);
+    $data = json_decode($raw ? $raw : '[]', true);
+    return is_array($data) ? $data : array();
+}
+
+function save_cdrs($file, $rows) {
+    $json = json_encode(array_values($rows), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if ($json === false) return false;
+    return @file_put_contents($file, $json . "\n") !== false;
+}
+
+function upsert(&$rows, $cdr) {
+    $uid = isset($cdr['uniqueid']) ? $cdr['uniqueid'] : '';
+    if ($uid === '') return;
+    foreach ($rows as $i => $row) {
+        if (isset($row['uniqueid']) && $row['uniqueid'] === $uid) {
+            $rows[$i] = array_merge($row, $cdr);
+            return;
+        }
+    }
+    $rows[] = $cdr;
+}
+
+function normalize_status($dialstatus) {
+    $ds = strtoupper(trim((string)$dialstatus));
+    if ($ds === 'ANSWER' || $ds === 'ANSWERED') return 'CONNECTED';
+    if ($ds === 'CANCEL' || $ds === 'CANCELLED') return 'CANCELLED';
+    if ($ds === 'BUSY') return 'BUSY';
+    if ($ds === 'NOANSWER' || $ds === 'NO ANSWER') return 'NOANSWER';
+    if ($ds === 'CONGESTION' || $ds === 'CHANUNAVAIL' || $ds === 'FAILED') return 'FAILED';
+    return $ds !== '' ? $ds : 'FAILED';
+}
+
+function digits($s) {
+    return preg_replace('/\D/', '', (string)$s);
+}
+
+/** Convert WAV -> browser-friendly 16kHz MP3 in monitorDONE/MP3 */
+function finalize_recording($wavPath) {
+    global $MP3_DIR, $ORIG_DIR, $LAME, $SOX;
+
+    // Wait for MixMonitor flush; also follow if Vicidial already moved the WAV
+    $tries = 0;
+    while ($tries < 12 && ($wavPath === '' || !is_file($wavPath) || filesize($wavPath) < 100)) {
+        usleep(250000);
+        $tries++;
+        if (($wavPath === '' || !is_file($wavPath)) && $wavPath !== '') {
+            $base = basename($wavPath);
+            $alt = array(
+                '/var/spool/asterisk/monitorDONE/' . $base,
+                '/var/spool/asterisk/monitorDONE/ORIG/' . date('Y-m-d') . '/' . $base,
+                '/var/spool/asterisk/monitor/direct/' . $base,
+            );
+            foreach ($alt as $a) {
+                if (is_file($a) && filesize($a) >= 100) {
+                    $wavPath = $a;
+                    dlog('finalize found alt wav=' . $wavPath);
+                    break 2;
+                }
+            }
+        }
+    }
+
+    if ($wavPath === '' || !is_file($wavPath) || filesize($wavPath) < 100) {
+        dlog('finalize missing/small wav=' . $wavPath);
+        return array('path' => '', 'status' => 'missing');
+    }
+
+    if (!is_dir($MP3_DIR)) @mkdir($MP3_DIR, 0777, true);
+
+    $base = basename($wavPath);
+    $mp3Name = preg_replace('/\.wav$/i', '.mp3', $base);
+    $mp3Path = rtrim($MP3_DIR, '/') . '/' . $mp3Name;
+    $tmpWav = '/tmp/' . $mp3Name . '.16k.wav';
+
+    // Resample to 16kHz mono so browsers can play the MP3
+    $rcSox = 1;
+    if (is_file($SOX)) {
+        $cmd = escapeshellcmd($SOX) . ' ' . escapeshellarg($wavPath)
+            . ' -r 16000 -c 1 ' . escapeshellarg($tmpWav) . ' 2>&1';
+        $out = array();
+        exec($cmd, $out, $rcSox);
+        dlog('sox rc=' . $rcSox . ' ' . implode(' ', $out));
+    }
+
+    $srcForLame = ($rcSox === 0 && is_file($tmpWav)) ? $tmpWav : $wavPath;
+    $rcLame = 1;
+    if (is_file($LAME)) {
+        $cmd = escapeshellcmd($LAME) . ' -b 64 -m m --silent '
+            . escapeshellarg($srcForLame) . ' ' . escapeshellarg($mp3Path) . ' 2>&1';
+        $out = array();
+        exec($cmd, $out, $rcLame);
+        dlog('lame rc=' . $rcLame . ' mp3=' . $mp3Path . ' size=' . (is_file($mp3Path) ? filesize($mp3Path) : 0));
+    }
+    @unlink($tmpWav);
+
+    $day = date('Y-m-d');
+    $origDay = rtrim($ORIG_DIR, '/') . '/' . $day;
+    if (!is_dir($origDay)) @mkdir($origDay, 0777, true);
+    $origPath = $origDay . '/' . $base;
+    if (@copy($wavPath, $origPath)) {
+        @unlink($wavPath);
+        dlog('archived ' . $origPath);
+    }
+
+    if (is_file($mp3Path) && filesize($mp3Path) > 500) {
+        @chmod($mp3Path, 0666);
+        return array('path' => $mp3Path, 'status' => 'ok');
+    }
+    return array('path' => (is_file($origPath) ? $origPath : ''), 'status' => 'failed');
+}
+
+$env = agi_read_env();
+
+$event = '';
+$agent = '';
+$destination = '';
+$recfile = '';
+if (isset($argv[1]) && $argv[1] !== '') $event = strtolower($argv[1]);
+if (isset($argv[2]) && $argv[2] !== '') $agent = $argv[2];
+if (isset($argv[3]) && $argv[3] !== '') $destination = $argv[3];
+if (isset($argv[4]) && $argv[4] !== '') $recfile = $argv[4];
+if ($event === '' && !empty($env['arg_1'])) $event = strtolower($env['arg_1']);
+if ($agent === '' && !empty($env['arg_2'])) $agent = $env['arg_2'];
+if ($destination === '' && !empty($env['arg_3'])) $destination = $env['arg_3'];
+if ($recfile === '' && !empty($env['arg_4'])) $recfile = $env['arg_4'];
+if ($event === '') $event = 'start';
+
+$uniqueid = !empty($env['uniqueid']) ? $env['uniqueid'] : get_var('UNIQUEID');
+$channel = !empty($env['channel']) ? $env['channel'] : '';
+$now = date('Y-m-d H:i:s');
+
+if ($uniqueid === '') {
+    dlog('abort empty uniqueid');
+    exit(0);
+}
+
+if ($agent === '') $agent = get_var('EXTENSION');
+if ($agent === '' && !empty($env['accountcode'])) $agent = $env['accountcode'];
+if ($agent === '' && preg_match('#SIP/([0-9]+)-#i', $channel, $m)) $agent = $m[1];
+if ($destination === '') $destination = get_var('DESTINATION');
+if ($destination === '' && !empty($env['extension'])) $destination = $env['extension'];
+if ($recfile === '') $recfile = get_var('RECFILE');
+
+$agent = digits($agent);
+$destination = digits($destination);
+dlog("event=$event uid=$uniqueid agent=$agent dest=$destination rec=$recfile");
+
+$rows = load_cdrs($CDR_FILE);
+
+if ($event === 'start') {
+    upsert($rows, array(
+        'uniqueid' => $uniqueid,
+        'agent' => $agent,
+        'destination' => $destination,
+        'number' => $destination,
+        'start_time' => $now,
+        'status' => 'DIALING',
+        'dialstatus' => '',
+        'duration' => 0,
+        'billsec' => 0,
+        'recording' => '',
+        'recording_wav' => $recfile,
+        'recording_status' => 'pending',
+        'channel' => $channel,
+        'updated_at' => $now,
+    ));
+} else {
+    $dialstatus = (isset($argv[5]) && $argv[5] !== '') ? $argv[5] : get_var('DIALSTATUS');
+    if ($dialstatus === '' && !empty($env['arg_5'])) $dialstatus = $env['arg_5'];
+    $dialedtime = (isset($argv[6]) && $argv[6] !== '') ? (int)$argv[6] : (int)get_var('DIALEDTIME');
+    $answeredtime = (isset($argv[7]) && $argv[7] !== '') ? (int)$argv[7] : (int)get_var('ANSWEREDTIME');
+    if ($answeredtime <= 0 && strtoupper($dialstatus) === 'ANSWER') {
+        $answeredtime = $dialedtime;
+    }
+    // Connected duration only
+    $talk = max(0, $answeredtime);
+
+    $fin = finalize_recording($recfile);
+    $recStatus = 'ok';
+    if ($fin['status'] === 'missing') $recStatus = 'missing';
+    if ($fin['status'] === 'failed') $recStatus = 'failed';
+    if ($talk <= 0 && strtoupper($dialstatus) !== 'ANSWER' && strtoupper($dialstatus) !== 'ANSWERED') {
+        // no talk — no useful recording expected
+        if ($fin['status'] !== 'ok') $recStatus = 'none';
+    }
+
+    upsert($rows, array(
+        'uniqueid' => $uniqueid,
+        'agent' => $agent,
+        'destination' => $destination,
+        'number' => $destination,
+        'end_time' => $now,
+        'status' => normalize_status($dialstatus),
+        'dialstatus' => $dialstatus,
+        'duration' => $talk,
+        'billsec' => $talk,
+        'recording' => $fin['path'],
+        'recording_wav' => $recfile,
+        'recording_status' => $recStatus,
+        'channel' => $channel,
+        'updated_at' => $now,
+    ));
+}
+
+save_cdrs($CDR_FILE, $rows);
+dlog('saved rows=' . count($rows));
+exit(0);

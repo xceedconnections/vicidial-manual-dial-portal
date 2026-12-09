@@ -1,0 +1,8 @@
+[
+  {
+    "username": "admin",
+    "password": "(set by install.sh — bcrypt hash)",
+    "name": "Administrator",
+    "role": "admin"
+  }
+]
